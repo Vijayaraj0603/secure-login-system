@@ -1,0 +1,151 @@
+from flask import Flask, render_template_string, request, redirect, session, flash
+import sqlite3
+import bcrypt
+
+app = Flask(__name__)
+app.secret_key = "secure_secret_key"
+
+# Create Database
+def init_db():
+    conn = sqlite3.connect("users.db")
+    cursor = conn.cursor()
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT UNIQUE NOT NULL,
+        password BLOB NOT NULL
+    )
+    """)
+
+    conn.commit()
+    conn.close()
+
+init_db()
+
+# Home Page
+@app.route('/')
+def home():
+    if 'username' in session:
+        return f"""
+        <h2>Welcome, {session['username']}!</h2>
+        <a href='/logout'>Logout</a>
+        """
+    return redirect('/login')
+
+
+# Register
+@app.route('/register', methods=['GET', 'POST'])
+def register():
+    if request.method == 'POST':
+        username = request.form['username'].strip()
+        password = request.form['password']
+
+        if len(username) < 3:
+            flash("Username must be at least 3 characters.")
+            return redirect('/register')
+
+        if len(password) < 6:
+            flash("Password must be at least 6 characters.")
+            return redirect('/register')
+
+        hashed_password = bcrypt.hashpw(
+            password.encode('utf-8'),
+            bcrypt.gensalt()
+        )
+
+        try:
+            conn = sqlite3.connect("users.db")
+            cursor = conn.cursor()
+
+            cursor.execute(
+                "INSERT INTO users (username, password) VALUES (?, ?)",
+                (username, hashed_password)
+            )
+
+            conn.commit()
+            conn.close()
+
+            flash("Registration Successful!")
+            return redirect('/login')
+
+        except sqlite3.IntegrityError:
+            flash("Username already exists.")
+            return redirect('/register')
+
+    return render_template_string("""
+    <h2>Register</h2>
+    {% with messages = get_flashed_messages() %}
+        {% for msg in messages %}
+            <p>{{ msg }}</p>
+        {% endfor %}
+    {% endwith %}
+
+    <form method="POST">
+        Username: <input type="text" name="username" required><br><br>
+        Password: <input type="password" name="password" required><br><br>
+        <button type="submit">Register</button>
+    </form>
+
+    <a href="/login">Login</a>
+    """)
+
+
+# Login
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    if request.method == 'POST':
+        username = request.form['username']
+        password = request.form['password']
+
+        conn = sqlite3.connect("users.db")
+        cursor = conn.cursor()
+
+        cursor.execute(
+            "SELECT password FROM users WHERE username = ?",
+            (username,)
+        )
+
+        user = cursor.fetchone()
+        conn.close()
+
+        if user and bcrypt.checkpw(
+                password.encode('utf-8'),
+                user[0]):
+
+            session['username'] = username
+            flash("Login Successful!")
+            return redirect('/')
+
+        flash("Invalid Username or Password")
+        return redirect('/login')
+
+    return render_template_string("""
+    <h2>Login</h2>
+
+    {% with messages = get_flashed_messages() %}
+        {% for msg in messages %}
+            <p>{{ msg }}</p>
+        {% endfor %}
+    {% endwith %}
+
+    <form method="POST">
+        Username: <input type="text" name="username" required><br><br>
+        Password: <input type="password" name="password" required><br><br>
+        <button type="submit">Login</button>
+    </form>
+
+    <a href="/register">Register</a>
+    """)
+
+
+# Logout
+@app.route('/logout')
+def logout():
+    session.pop('username', None)
+    flash("Logged Out Successfully")
+    return redirect('/login')
+
+
+if __name__ == '__main__':
+    app.run(debug=True)
